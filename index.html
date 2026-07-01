@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>RunSpace — Core Engine Test</title>
+<style>
+  :root{
+    --bg:#04070a;
+    --panel:#0a1218;
+    --line:#13242e;
+    --cyan:#2dd9ff;
+    --cyan-dim:#0e3a47;
+    --red:#ff3b4e;
+    --text:#e8f4f8;
+    --text-dim:#5d7a86;
+    --green:#37e08c;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:'Courier New',monospace; height:100%; overflow:hidden;}
+  #app{position:fixed; inset:0; display:flex; flex-direction:column;}
+
+  /* Header / stats bar */
+  #hud{padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--line);
+    display:flex; justify-content:space-between; align-items:center; font-size:12px;
+    letter-spacing:0.5px; flex-shrink:0; z-index:10;}
+  #hud .stat{display:flex; flex-direction:column; gap:2px;}
+  #hud .stat .label{color:var(--text-dim); font-size:9px; text-transform:uppercase;}
+  #hud .stat .value{color:var(--cyan); font-size:14px; font-weight:bold;}
+  #hud .stat .value.warn{color:var(--red);}
+
+  /* Map canvas area */
+  #mapWrap{flex:1; position:relative; overflow:hidden; background:
+    radial-gradient(circle at 50% 30%, #0a1820 0%, #04070a 70%);}
+  #grid{position:absolute; inset:0; opacity:0.15;
+    background-image:
+      linear-gradient(var(--cyan) 1px, transparent 1px),
+      linear-gradient(90deg, var(--cyan) 1px, transparent 1px);
+    background-size:40px 40px;}
+  svg{position:absolute; inset:0; width:100%; height:100%;}
+
+  #status{position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    background:rgba(10,18,24,0.9); border:1px solid var(--line); border-radius:6px;
+    padding:8px 16px; font-size:11px; text-align:center; max-width:90%; z-index:5;
+    color:var(--text-dim);}
+  #status.active{color:var(--cyan); border-color:var(--cyan-dim);}
+  #status.captured{color:var(--green); border-color:var(--green);}
+  #status.error{color:var(--red); border-color:var(--red);}
+
+  #log{position:absolute; bottom:0; left:0; right:0; max-height:35%;
+    background:rgba(4,7,10,0.95); border-top:1px solid var(--line);
+    font-size:10px; padding:6px 10px; overflow-y:auto; display:none; z-index:5;}
+  #log.show{display:block;}
+  #log div{padding:2px 0; color:var(--text-dim); border-bottom:1px solid #0c1419;}
+  #log div.warn{color:var(--red);}
+  #log div.good{color:var(--green);}
+
+  /* Bottom controls */
+  #controls{padding:16px; background:var(--panel); border-top:1px solid var(--line);
+    flex-shrink:0; z-index:10;}
+  .row{display:flex; gap:10px; margin-bottom:10px;}
+  .row:last-child{margin-bottom:0;}
+  button{flex:1; background:transparent; border:1.5px solid var(--cyan-dim); color:var(--cyan);
+    padding:14px 10px; font-family:inherit; font-size:13px; letter-spacing:1px;
+    text-transform:uppercase; border-radius:6px; cursor:pointer;}
+  button:active{background:rgba(45,217,255,0.1);}
+  button.primary{background:var(--cyan); color:#04070a; border-color:var(--cyan); font-weight:bold;}
+  button.primary:active{background:#1fb8d9;}
+  button.danger{border-color:var(--red); color:var(--red);}
+  button.danger:active{background:rgba(255,59,78,0.1);}
+  button.ghost{border-color:var(--line); color:var(--text-dim); flex:0 0 auto; padding:14px 16px;}
+  button:disabled{opacity:0.35;}
+
+  .small-stats{display:flex; justify-content:space-between; font-size:10px;
+    color:var(--text-dim); margin-bottom:10px; padding:0 2px;}
+  .small-stats b{color:var(--text); font-size:11px;}
+
+  #captureFlash{position:absolute; inset:0; background:var(--green); opacity:0;
+    pointer-events:none; z-index:20; transition:opacity 0.15s;}
+  #captureFlash.flash{opacity:0.25; transition:opacity 0.05s;}
+
+  #captureCard{position:absolute; inset:0; background:rgba(4,7,10,0.96); z-index:30;
+    display:none; align-items:center; justify-content:center; flex-direction:column; text-align:center; padding:20px;}
+  #captureCard.show{display:flex;}
+  #captureCard h1{color:var(--green); font-size:22px; letter-spacing:3px; margin:0 0 6px;}
+  #captureCard p{color:var(--text-dim); font-size:12px; margin:4px 0;}
+  #captureCard .big{color:var(--cyan); font-size:32px; font-weight:bold; margin:14px 0;}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="hud">
+    <div class="stat"><span class="label">Status</span><span class="value" id="gpsStat">INIT</span></div>
+    <div class="stat"><span class="label">Speed</span><span class="value" id="speedStat">0.0 km/h</span></div>
+    <div class="stat"><span class="label">Distance</span><span class="value" id="distStat">0 m</span></div>
+    <div class="stat"><span class="label">Accuracy</span><span class="value" id="accStat">--</span></div>
+  </div>
+
+  <div id="mapWrap">
+    <div id="grid"></div>
+    <svg id="svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet"></svg>
+    <div id="status">Tap START RUN to begin tracking</div>
+    <div id="log"></div>
+    <div id="captureFlash"></div>
+    <div id="captureCard">
+      <h1>TERRITORY CLAIMED</h1>
+      <p id="captureWhen">just now</p>
+      <div class="big" id="captureArea">0 m²</div>
+      <p id="captureDetail">Loop closed · valid run</p>
+      <div class="row" style="margin-top:20px; width:100%;">
+        <button class="primary" onclick="dismissCapture()">CONTINUE</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="controls">
+    <div class="small-stats">
+      <span>Points: <b id="ptCount">0</b></span>
+      <span>Loop closure: <b id="closureStat">--</b></span>
+      <span>Flags: <b id="flagStat">0</b></span>
+    </div>
+    <div class="row">
+      <button class="primary" id="startBtn" onclick="startRun()">START RUN</button>
+      <button class="danger" id="stopBtn" onclick="stopRun()" disabled>END RUN</button>
+      <button class="ghost" onclick="toggleLog()">LOG</button>
+    </div>
+    <div class="row">
+      <button class="ghost" style="flex:1;" onclick="resetAll()">RESET TERRITORY</button>
+      <button class="ghost" style="flex:1;" onclick="toggleSim()" id="simBtn">SIM: OFF</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* =========================================================
+   RUNSPACE CORE ENGINE PROTOTYPE
+   Real GPS loop detection -> polygon capture -> anti-cheat
+   This is a logic test rig, not final UI.
+   ========================================================= */
+
+const CONFIG = {
+  MIN_DISTANCE_FROM_START_TO_ARM: 40,   // meters - must get this far before loop-closure checks begin
+  CLOSURE_RADIUS: 25,                    // meters - how close to start counts as "closed the loop"
+  MIN_LOOP_AREA: 200,                    // m^2 - reject tiny accidental loops
+  MAX_RUN_SPEED_KMH: 24,                 // sustained speed above this = flagged (likely bike/vehicle)
+  MAX_INSTANT_SPEED_KMH: 35,             // single-sample spike above this = flagged hard
+  MAX_FLAGS_BEFORE_INVALID: 3,           // how many speed flags before run is rejected
+  MIN_ACCURACY_METERS: 30,               // ignore GPS points worse than this accuracy
+  SIM_SPEED_MS: 4                        // simulated movement meters/tick for SIM mode
+};
+
+let state = {
+  tracking: false,
+  path: [],            // {lat, lng, t, acc}
+  rawDistance: 0,
+  armed: false,        // true once we've moved far enough from start
+  flags: 0,
+  territories: [],     // captured polygons in local (meter-projected) coords for drawing
+  watchId: null,
+  simMode: false,
+  simAngle: 0,
+  simTimer: null,
+  lastPoint: null
+};
+
+const $ = id => document.getElementById(id);
+
+function log(msg, cls=''){
+  const el = document.createElement('div');
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  if(cls) el.className = cls;
+  $('log').prepend(el);
+}
+
+function toggleLog(){ $('log').classList.toggle('show'); }
+
+// ---------- Geo math ----------
+// Haversine distance in meters
+function distM(a, b){
+  const R = 6371000;
+  const dLat = (b.lat-a.lat) * Math.PI/180;
+  const dLng = (b.lng-a.lng) * Math.PI/180;
+  const lat1 = a.lat * Math.PI/180;
+  const lat2 = b.lat * Math.PI/180;
+  const h = Math.sin(dLat/2)**2 + Math.cos(lat1)*Math.cos(lat2)*Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// project lat/lng path to local meters (equirectangular approx, fine for small areas)
+function projectPath(path){
+  if(path.length === 0) return [];
+  const origin = path[0];
+  const mPerDegLat = 111320;
+  const mPerDegLng = 111320 * Math.cos(origin.lat * Math.PI/180);
+  return path.map(p => ({
+    x: (p.lng - origin.lng) * mPerDegLng,
+    y: (p.lat - origin.lat) * mPerDegLat
+  }));
+}
+
+// Shoelace formula -> area in m^2 (input = projected meter coords)
+function polygonArea(points){
+  let area = 0;
+  const n = points.length;
+  for(let i=0; i<n; i++){
+    const j = (i+1) % n;
+    area += points[i].x * points[j].y;
+    area -= points[j].x * points[i].y;
+  }
+  return Math.abs(area/2);
+}
+
+// ---------- GPS handling ----------
+function handlePosition(pos){
+  const { latitude:lat, longitude:lng, accuracy, speed } = pos.coords;
+  const t = pos.timestamp;
+
+  $('accStat').textContent = accuracy ? `${accuracy.toFixed(0)}m` : '--';
+
+  if(accuracy && accuracy > CONFIG.MIN_ACCURACY_METERS){
+    log(`Point rejected: low accuracy (${accuracy.toFixed(0)}m)`, 'warn');
+    return;
+  }
+
+  const point = { lat, lng, t, acc: accuracy };
+
+  if(!state.tracking) return;
+
+  if(state.lastPoint){
+    const dt = (t - state.lastPoint.t) / 1000; // seconds
+    const d = distM(state.lastPoint, point);
+    if(dt > 0){
+      const speedKmh = (d/dt) * 3.6;
+      $('speedStat').textContent = `${speedKmh.toFixed(1)} km/h`;
+
+      // Anti-cheat: speed filtering
+      if(speedKmh > CONFIG.MAX_INSTANT_SPEED_KMH){
+        state.flags++;
+        log(`⚠ Speed spike: ${speedKmh.toFixed(1)} km/h — possible vehicle`, 'warn');
+        $('speedStat').classList.add('warn');
+      } else if(speedKmh > CONFIG.MAX_RUN_SPEED_KMH){
+        state.flags++;
+        log(`⚠ Sustained speed high: ${speedKmh.toFixed(1)} km/h`, 'warn');
+        $('speedStat').classList.add('warn');
+      } else {
+        $('speedStat').classList.remove('warn');
+      }
+      $('flagStat').textContent = state.flags;
+
+      if(state.flags >= CONFIG.MAX_FLAGS_BEFORE_INVALID){
+        invalidateRun('Too many speed violations — run flagged as invalid (vehicle suspected)');
+        return;
+      }
+    }
+    state.rawDistance += d;
+    $('distStat').textContent = `${state.rawDistance.toFixed(0)} m`;
+  }
+
+  state.lastPoint = point;
+  state.path.push(point);
+  $('ptCount').textContent = state.path.length;
+
+  checkLoopClosure();
+  drawPath();
+}
+
+function checkLoopClosure(){
+  if(state.path.length < 4) return;
+  const start = state.path[0];
+  const current = state.path[state.path.length - 1];
+  const distFromStart = distM(start, current);
+  const currentAcc = current.acc || 15;
+  const startAcc = start.acc || 15;
+  // effective closure radius widens with combined GPS error margin, so accuracy
+  // mismatches don't make closure literally impossible -- but we surface this
+  // openly so the player understands why, rather than it just silently failing.
+  const effectiveRadius = CONFIG.CLOSURE_RADIUS + Math.min(currentAcc, 25) * 0.5;
+
+  if(!state.armed){
+    if(distFromStart > CONFIG.MIN_DISTANCE_FROM_START_TO_ARM){
+      state.armed = true;
+      $('closureStat').textContent = 'ARMED';
+      log('Armed: far enough from start, now watching for loop closure', 'good');
+    } else {
+      $('closureStat').textContent = `${distFromStart.toFixed(0)}m / ${CONFIG.MIN_DISTANCE_FROM_START_TO_ARM}m`;
+    }
+    return;
+  }
+
+  $('closureStat').textContent = `${distFromStart.toFixed(0)}m (need <${effectiveRadius.toFixed(0)}m, acc ±${currentAcc.toFixed(0)}m)`;
+
+  if(distFromStart <= effectiveRadius){
+    attemptCapture();
+  }
+}
+
+function attemptCapture(){
+  const projected = projectPath(state.path);
+  const area = polygonArea(projected);
+
+  if(area < CONFIG.MIN_LOOP_AREA){
+    log(`Loop closed but area too small (${area.toFixed(0)}m²) — ignoring, keep running`, 'warn');
+    // un-arm briefly so we don't spam-detect on the same tiny wobble
+    state.armed = false;
+    return;
+  }
+
+  // Capture!
+  state.territories.push({ points: projected, area, claimedAt: Date.now() });
+  showCaptureCard(area);
+  log(`✔ TERRITORY CAPTURED — area ${area.toFixed(0)}m², ${state.flags} flags during run`, 'good');
+
+  // Reset path tracking so player can immediately start claiming a new loop
+  state.path = [state.lastPoint];
+  state.armed = false;
+  $('ptCount').textContent = state.path.length;
+  $('closureStat').textContent = '--';
+}
+
+function invalidateRun(reason){
+  log(`✘ RUN INVALIDATED: ${reason}`, 'warn');
+  setStatus(reason, 'error');
+  stopRun(false);
+}
+
+// ---------- Drawing ----------
+function drawPath(){
+  const svg = $('svg');
+  svg.innerHTML = '';
+
+  // draw captured territories (fixed, in world coords relative to FIRST ever point)
+  const allPoints = state.territories.flatMap(t => t.points)
+    .concat(projectPath(state.path));
+  if(allPoints.length === 0) return;
+
+  const xs = allPoints.map(p=>p.x), ys = allPoints.map(p=>p.y);
+  const minX = Math.min(...xs)-15, maxX = Math.max(...xs)+15;
+  const minY = Math.min(...ys)-15, maxY = Math.max(...ys)+15;
+  const w = Math.max(maxX-minX, 20), h = Math.max(maxY-minY, 20);
+  const scale = 1000;
+
+  function toSvg(p){
+    return {
+      x: ((p.x - minX)/w) * scale,
+      y: scale - ((p.y - minY)/h) * scale // flip Y (svg y-down, north should be up)
+    };
+  }
+
+  // grid territories (cyan, filled, glowing)
+  state.territories.forEach(terr=>{
+    const pts = terr.points.map(toSvg).map(p=>`${p.x},${p.y}`).join(' ');
+    svg.innerHTML += `<polygon points="${pts}" fill="rgba(45,217,255,0.18)" stroke="#2dd9ff" stroke-width="3" stroke-linejoin="round"/>`;
+  });
+
+  // current active path (white/cyan line)
+  if(state.path.length > 1){
+    const proj = projectPath(state.path).map(toSvg);
+    const pts = proj.map(p=>`${p.x},${p.y}`).join(' ');
+    svg.innerHTML += `<polyline points="${pts}" fill="none" stroke="#e8f4f8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+    // current position marker
+    const cur = proj[proj.length-1];
+    const currentRawPoint = state.path[state.path.length-1];
+    svg.innerHTML += `<circle cx="${cur.x}" cy="${cur.y}" r="10" fill="#2dd9ff"/>`;
+    svg.innerHTML += `<circle cx="${cur.x}" cy="${cur.y}" r="18" fill="none" stroke="#2dd9ff" stroke-width="2" opacity="0.5"/>`;
+
+    // start marker
+    const startPt = proj[0];
+    const startAccPx = ((state.path[0].acc || 15) / w) * scale;
+    svg.innerHTML += `<circle cx="${startPt.x}" cy="${startPt.y}" r="${startAccPx}" fill="rgba(55,224,140,0.08)" stroke="#37e08c" stroke-width="1" stroke-dasharray="3,3" opacity="0.5"/>`;
+    svg.innerHTML += `<circle cx="${startPt.x}" cy="${startPt.y}" r="6" fill="none" stroke="#37e08c" stroke-width="2"/>`;
+
+    // current position accuracy bubble (shows live GPS error margin)
+    const curAccPx = ((currentRawPoint.acc || 15) / w) * scale;
+    svg.innerHTML += `<circle cx="${cur.x}" cy="${cur.y}" r="${curAccPx}" fill="rgba(45,217,255,0.06)" stroke="#2dd9ff" stroke-width="1" stroke-dasharray="2,2" opacity="0.4"/>`;
+
+    // closure radius indicator if armed
+    if(state.armed){
+      const closureRadiusPx = (CONFIG.CLOSURE_RADIUS / w) * scale;
+      svg.innerHTML += `<circle cx="${startPt.x}" cy="${startPt.y}" r="${closureRadiusPx}" fill="none" stroke="#37e08c" stroke-width="1.5" stroke-dasharray="4,4" opacity="0.6"/>`;
+    }
+  }
+}
+
+function setStatus(text, cls=''){
+  const el = $('status');
+  el.textContent = text;
+  el.className = cls;
+}
+
+// ---------- Run control ----------
+function startRun(){
+  if(state.simMode){
+    beginTrackingUI();
+    startSimulation();
+    return;
+  }
+
+  if(!navigator.geolocation){
+    setStatus('Geolocation not supported on this browser.', 'error');
+    log('navigator.geolocation is undefined', 'warn');
+    return;
+  }
+
+  // file:// pages silently block geolocation on many mobile browsers with NO prompt and NO error.
+  if(location.protocol === 'file:'){
+    setStatus('⚠ Opened as a local file — GPS will be blocked silently. Use the SIM toggle instead, or host this file (e.g. on a simple HTTPS server) to test real GPS.', 'error');
+    log('Page loaded via file:// — geolocation API is unavailable in this context on most mobile browsers.', 'warn');
+    return;
+  }
+
+  setStatus('Requesting location permission…', '');
+  log('Requesting geolocation permission...');
+
+  // getCurrentPosition first -> guarantees the OS permission prompt actually fires
+  // and gives us a clear success/failure signal before we commit to watchPosition.
+  navigator.geolocation.getCurrentPosition(
+    (pos)=>{
+      log('Permission granted, location received', 'good');
+      beginTrackingUI();
+      state.watchId = navigator.geolocation.watchPosition(handlePosition, onGeoError, {
+        enableHighAccuracy:true, maximumAge:1000, timeout:10000
+      });
+      handlePosition(pos); // don't waste the first fix
+    },
+    onGeoError,
+    { enableHighAccuracy:true, timeout:10000, maximumAge:0 }
+  );
+}
+
+function onGeoError(err){
+  let msg = 'Location error: ' + err.message;
+  if(err.code === 1) msg = '⚠ Location permission denied. Check browser site settings → Location → Allow, then reload.';
+  if(err.code === 2) msg = '⚠ Position unavailable. Make sure GPS/location services are ON for your browser.';
+  if(err.code === 3) msg = '⚠ Location request timed out. Try again outdoors with a clear sky view.';
+  setStatus(msg, 'error');
+  log(msg, 'warn');
+  $('gpsStat').textContent = 'GPS ERR';
+  $('startBtn').disabled = false;
+  $('stopBtn').disabled = true;
+}
+
+function beginTrackingUI(){
+  state.tracking = true;
+  state.path = [];
+  state.armed = false;
+  state.flags = 0;
+  state.rawDistance = 0;
+  state.lastPoint = null;
+  $('flagStat').textContent = '0';
+  $('distStat').textContent = '0 m';
+  $('ptCount').textContent = '0';
+  $('closureStat').textContent = '--';
+  $('speedStat').classList.remove('warn');
+
+  $('startBtn').disabled = true;
+  $('stopBtn').disabled = false;
+  $('gpsStat').textContent = 'TRACKING';
+  setStatus('Tracking started. Walk/run away from your start point, then loop back to close territory.', 'active');
+  log('Run started', 'good');
+}
+
+function stopRun(showMsg=true){
+  state.tracking = false;
+  if(state.watchId !== null){
+    navigator.geolocation.clearWatch(state.watchId);
+    state.watchId = null;
+  }
+  if(state.simTimer){
+    clearInterval(state.simTimer);
+    state.simTimer = null;
+  }
+  $('startBtn').disabled = false;
+  $('stopBtn').disabled = true;
+  $('gpsStat').textContent = 'STOPPED';
+  if(showMsg) setStatus('Run ended. Tap START RUN to begin a new loop.', '');
+  log('Run stopped');
+}
+
+function dismissCapture(){
+  $('captureCard').classList.remove('show');
+  setStatus('Territory secured. Keep moving to claim more.', 'active');
+}
+
+function showCaptureCard(area){
+  $('captureFlash').classList.add('flash');
+  setTimeout(()=> $('captureFlash').classList.remove('flash'), 150);
+  $('captureWhen').textContent = new Date().toLocaleTimeString();
+  $('captureArea').textContent = `${area.toFixed(0)} m²`;
+  $('captureDetail').textContent = `Loop closed · ${state.flags} anti-cheat flag(s) during capture`;
+  $('captureCard').classList.add('show');
+  if(navigator.vibrate) navigator.vibrate([60,40,60]);
+}
+
+function resetAll(){
+  state.territories = [];
+  state.path = [];
+  state.lastPoint = null;
+  drawPath();
+  log('All territory cleared (local reset)');
+  setStatus('Territory reset. Tap START RUN to begin.', '');
+}
+
+// ---------- Simulation mode (test without going outside) ----------
+function toggleSim(){
+  state.simMode = !state.simMode;
+  $('simBtn').textContent = state.simMode ? 'SIM: ON' : 'SIM: OFF';
+  log(state.simMode ? 'Simulation mode enabled — will walk a fake square loop' : 'Simulation mode disabled');
+}
+
+function startSimulation(){
+  // simulate walking a rough square loop starting at a fixed lat/lng
+  // Speed budget: must stay under MAX_RUN_SPEED_KMH (24) to avoid self-tripping anti-cheat.
+  // Target ~10 km/h (light jog) = 2.78 m/s. Tick every 500ms -> 1.39m per tick.
+  const origin = { lat: 31.5204, lng: 74.3587 }; // Lahore-ish
+  const TICK_MS = 500;
+  const TARGET_SPEED_MS = 2.0; // ~7.2 km/h, comfortably under the 24 km/h threshold
+  const distPerTick = TARGET_SPEED_MS * (TICK_MS/1000);
+
+  const sideLenM = 80; // ~80m sides => decent sized block
+  const stepsPerSide = Math.ceil(sideLenM / distPerTick);
+  const totalSteps = stepsPerSide * 4;
+  let i = 0;
+
+  const mPerDegLat = 111320;
+  const mPerDegLng = 111320 * Math.cos(origin.lat * Math.PI/180);
+
+  log(`Sim: ~${(TARGET_SPEED_MS*3.6).toFixed(1)} km/h, ${stepsPerSide} steps/side, ${sideLenM}m sides`);
+
+  state.simTimer = setInterval(()=>{
+    if(i >= totalSteps){
+      clearInterval(state.simTimer);
+      log('Sim loop finished (no closure triggered — check thresholds)', 'warn');
+      return;
+    }
+    const side = Math.floor(i / stepsPerSide);
+    const t = (i % stepsPerSide) / stepsPerSide;
+    let dx=0, dy=0;
+    if(side===0){ dx = t*sideLenM; dy = 0; }
+    if(side===1){ dx = sideLenM; dy = t*sideLenM; }
+    if(side===2){ dx = sideLenM*(1-t); dy = sideLenM; }
+    if(side===3){ dx = 0; dy = sideLenM*(1-t); }
+
+    const lat = origin.lat + dy / mPerDegLat;
+    const lng = origin.lng + dx / mPerDegLng;
+
+    handlePosition({
+      coords:{ latitude:lat, longitude:lng, accuracy: 8, speed: TARGET_SPEED_MS },
+      timestamp: Date.now()
+    });
+    i++;
+  }, TICK_MS);
+}
+
+setStatus('Tap START RUN to begin tracking', '');
+log('Engine initialized. Ready.');
+</script>
+</body>
+</html>
